@@ -35,133 +35,130 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- State card -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/stateCard"
+    <!-- Keep controls reachable on short screens and with larger system text sizes.
+         Only this foreground scrolls; the preview and landmark overlay stay aligned. -->
+    <androidx.core.widget.NestedScrollView
         android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_margin="24dp"
-        app:cardBackgroundColor="#CC1B1B2F"
-        app:cardCornerRadius="20dp"
-        app:cardElevation="8dp"
-        app:layout_constraintBottom_toTopOf="@+id/nextMovementButton"
+        android:layout_height="0dp"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:padding="24dp"
+        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_chainStyle="packed">
+        app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="24dp">
+            android:gravity="center_vertical"
+            android:orientation="vertical">
 
-            <TextView
-                android:layout_width="wrap_content"
+            <!-- State card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/stateCard"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/current_movement"
-                android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
-                android:textColor="#FFFFFFFF" />
+                app:cardBackgroundColor="#CC1B1B2F"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="8dp">
 
-            <TextView
-                android:id="@+id/movementName"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:textAppearance="@style/TextAppearance.Material3.DisplaySmall"
-                android:textColor="#FFFFFFFF"
-                android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="24dp">
 
-            <TextView
-                android:id="@+id/rakaahCount"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
-                android:textColor="#FFFFFFFF" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/current_movement"
+                        android:textAppearance="@style/TextAppearance.Material3.TitleMedium"
+                        android:textColor="#FFFFFFFF" />
 
-            <TextView
-                android:id="@+id/completedRakaahs"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
-                android:textColor="#FFFFFFFF" />
+                    <TextView
+                        android:id="@+id/movementName"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textAppearance="@style/TextAppearance.Material3.DisplaySmall"
+                        android:textColor="#FFFFFFFF"
+                        android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/cameraStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="@string/camera_starting"
-                android:textAppearance="@style/TextAppearance.Material3.BodySmall"
-                android:textColor="#AAFFFFFF" />
+                    <TextView
+                        android:id="@+id/rakaahCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="20dp"
+                        android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
+                        android:textColor="#FFFFFFFF" />
 
-            <TextView
-                android:id="@+id/poseGuide"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="@string/pose_guide_no_person"
-                android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
-                android:textColor="#FFCFD8DC" />
+                    <TextView
+                        android:id="@+id/completedRakaahs"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
+                        android:textColor="#FFFFFFFF" />
 
-            <TextView
-                android:id="@+id/phoneSetupTips"
+                    <TextView
+                        android:id="@+id/cameraStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="@string/camera_starting"
+                        android:textAppearance="@style/TextAppearance.Material3.BodySmall"
+                        android:textColor="#AAFFFFFF" />
+
+                    <TextView
+                        android:id="@+id/poseGuide"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/pose_guide_no_person"
+                        android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+                        android:textColor="#FFCFD8DC" />
+
+                    <TextView
+                        android:id="@+id/phoneSetupTips"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:minHeight="48dp"
+                        android:gravity="center_vertical"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:text="@string/phone_setup_tips"
+                        android:textAppearance="@style/TextAppearance.Material3.BodySmall"
+                        android:textColor="#CCFFFFFF" />
+                </LinearLayout>
+
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/recordPosesButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:minHeight="48dp"
-                android:gravity="center_vertical"
-                android:clickable="true"
-                android:focusable="true"
-                android:text="@string/phone_setup_tips"
-                android:textAppearance="@style/TextAppearance.Material3.BodySmall"
-                android:textColor="#CCFFFFFF" />
+                android:text="@string/record_personalized_poses" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nextMovementButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/next_movement" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/resetButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/reset" />
+
         </LinearLayout>
-
-    </com.google.android.material.card.MaterialCardView>
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/recordPosesButton"
-        style="@style/Widget.Material3.Button.OutlinedButton"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="24dp"
-        android:layout_marginTop="12dp"
-        android:layout_marginEnd="24dp"
-        android:text="@string/record_personalized_poses"
-        app:layout_constraintBottom_toTopOf="@+id/nextMovementButton"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/stateCard" />
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/nextMovementButton"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="24dp"
-        android:layout_marginTop="12dp"
-        android:layout_marginEnd="24dp"
-        android:text="@string/next_movement"
-        app:layout_constraintBottom_toTopOf="@+id/resetButton"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/recordPosesButton" />
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/resetButton"
-        style="@style/Widget.Material3.Button.OutlinedButton"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="24dp"
-        android:layout_marginTop="12dp"
-        android:layout_marginEnd="24dp"
-        android:layout_marginBottom="24dp"
-        android:text="@string/reset"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/nextMovementButton" />
+    </androidx.core.widget.NestedScrollView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

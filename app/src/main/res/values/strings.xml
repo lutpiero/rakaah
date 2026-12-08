@@ -38,7 +38,7 @@
     <string name="pose_recording_hold_still_format">%1$s detected. Hold still for %2$s seconds.</string>
     <string name="pose_recording_move_into_frame">Move into frame.</string>
     <string name="pose_recording_missing_legs">Can’t see legs (knees/ankles). Step back.</string>
-    <string name="pose_recording_missing_upper_body">Need shoulders and hips visible. Move into frame.</string>
+    <string name="pose_recording_missing_upper_body">Keep your head, shoulders, hips and at least one knee visible. Adjust the phone or move into frame.</string>
     <string name="pose_recording_hold_pose_steady">Hold the pose steady.</string>
     <string name="pose_recording_saved_format">%1$s recorded successfully.</string>
     <string name="pose_recording_save_failed_format">Failed to save %1$s. Try again.</string>

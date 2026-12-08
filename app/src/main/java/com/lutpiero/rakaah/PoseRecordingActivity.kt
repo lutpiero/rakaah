@@ -123,6 +123,7 @@ class PoseRecordingActivity : AppCompatActivity() {
     }
 
     private fun startCamera() {
+        if (movementAnalyzer != null) return
         val generation = ++cameraGeneration
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
@@ -233,6 +234,7 @@ class PoseRecordingActivity : AppCompatActivity() {
 
     private fun resetPose(pose: PoseDataStore.PrayerPose) {
         if (poseDataStore.deletePoseSample(pose)) {
+            movementAnalyzer?.refreshPersonalizedSamples()
             if (recordingPose == pose) {
                 stopRecording(clearSelection = true)
             }

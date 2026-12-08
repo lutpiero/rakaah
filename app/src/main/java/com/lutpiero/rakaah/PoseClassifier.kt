@@ -49,7 +49,7 @@ object PoseClassifier {
         }
 
         val nose = point(NOSE)
-        val sidePoses = SIDES.mapNotNull { side ->
+        val sideResults = SIDES.mapNotNull { side ->
             val shoulder = point(side.shoulder) ?: return@mapNotNull null
             val hip = point(side.hip) ?: return@mapNotNull null
             val knee = point(side.knee) ?: return@mapNotNull null
@@ -70,14 +70,26 @@ object PoseClassifier {
                 }
                 angleBetween(hip - knee, shin) ?: return@mapNotNull null
             }
-            classifySide(
-                hipAngle = hipAngle,
+            SideResult(
                 kneeAngle = kneeAngle,
-                torsoUp = -torso.y / torsoLength,
-                thighDown = thigh.y / thighLength,
-                headAboveHip = nose?.let { (hip.y - it.y) / torsoLength }
+                pose = classifySide(
+                    hipAngle = hipAngle,
+                    kneeAngle = kneeAngle,
+                    torsoUp = -torso.y / torsoLength,
+                    thighDown = thigh.y / thighLength,
+                    headAboveHip = nose?.let { (hip.y - it.y) / torsoLength }
+                )
             )
-        }.filter { it != PhysicalPose.UNKNOWN }.distinct()
+        }
+
+        // A side may have an uncertain hip angle but still give strong leg evidence.
+        // Keep that evidence: a confident straight leg contradicts a folded-leg sujud
+        // estimate on the other side, even if the straight side's pose was UNKNOWN.
+        if (sideResults.any { (it.kneeAngle ?: -1f) >= 145f } &&
+            sideResults.any { it.kneeAngle != null && it.kneeAngle <= 120f }) {
+            return PhysicalPose.UNKNOWN
+        }
+        val sidePoses = sideResults.map { it.pose }.filter { it != PhysicalPose.UNKNOWN }.distinct()
 
         // Do not average a visible straight leg with a conflicting folded-leg estimate.
         return sidePoses.singleOrNull() ?: PhysicalPose.UNKNOWN
@@ -152,6 +164,7 @@ object PoseClassifier {
     }
 
     private data class BodySide(val shoulder: Int, val hip: Int, val knee: Int, val ankle: Int)
+    private data class SideResult(val kneeAngle: Float?, val pose: PhysicalPose)
 
     private data class Vec3(val x: Float, val y: Float, val z: Float) {
         operator fun minus(other: Vec3): Vec3 = Vec3(x - other.x, y - other.y, z - other.z)

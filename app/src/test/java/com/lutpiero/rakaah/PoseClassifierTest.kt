@@ -209,6 +209,21 @@ class PoseClassifierTest {
         assertEquals(PhysicalPose.UNKNOWN, frame.classify())
     }
 
+    @Test
+    fun `straight leg evidence still contradicts sujud when its hip angle is uncertain`() {
+        val frame = fixture(PhysicalPose.PROSTRATING)
+        val standing = fixture(PhysicalPose.STANDING)
+        listOf(23, 25, 27).forEach { index ->
+            frame.world[index] = standing.world[index]
+            frame.normalized[index] = standing.normalized[index]
+        }
+        // This left hip angle is about 140 degrees: between standing and bowing.
+        // Its straight knee must still veto the opposite side's folded-leg estimate.
+        frame.world[11] = world(-0.2f, -0.383f, -0.321f)
+        frame.normalized[11] = normalized(0.38f, 0.266f, -0.112f)
+        assertEquals(PhysicalPose.UNKNOWN, frame.classify())
+    }
+
     private data class Frame(
         val world: MutableList<Landmark>,
         val normalized: MutableList<NormalizedLandmark>
