@@ -121,6 +121,36 @@ class PrayerCountingPipelineTest {
         assertEquals(0, camera.state.completedRakaahs)
     }
 
+    @Test
+    fun `ruku and both sujud confirm despite alternating brief tracking dropouts`() {
+        val camera = CameraFrames()
+        camera.hold(PhysicalPose.STANDING)
+        for (rakaah in 1..4) {
+            repeat(12) { frame ->
+                camera.hold(if (frame % 2 == 0) PhysicalPose.BOWING else PhysicalPose.UNKNOWN, frames = 1)
+            }
+            assertEquals(Movement.RUKU, camera.state.movement)
+            camera.hold(PhysicalPose.STANDING)
+            repeat(12) { frame ->
+                camera.hold(if (frame % 2 == 0) PhysicalPose.PROSTRATING else PhysicalPose.UNKNOWN, frames = 1)
+            }
+            assertEquals(Movement.SUJUD, camera.state.movement)
+            assertEquals(1, camera.state.sujudNumber)
+            assertEquals(rakaah - 1, camera.state.completedRakaahs)
+
+            camera.hold(PhysicalPose.SITTING)
+            repeat(12) { frame ->
+                camera.hold(if (frame % 2 == 0) PhysicalPose.PROSTRATING else PhysicalPose.UNKNOWN, frames = 1)
+            }
+            assertEquals(2, camera.state.sujudNumber)
+            assertEquals(rakaah, camera.state.completedRakaahs)
+            if (rakaah == 2 || rakaah == 4) camera.hold(PhysicalPose.SITTING)
+            if (rakaah < 4) camera.hold(PhysicalPose.STANDING)
+        }
+        assertEquals(4, camera.state.completedRakaahs)
+        assertEquals(Movement.TASHAHHUD, camera.state.movement)
+    }
+
     private class CameraFrames {
         val tracker = RakaahTracker()
         val stabilizer = PoseStabilizer()

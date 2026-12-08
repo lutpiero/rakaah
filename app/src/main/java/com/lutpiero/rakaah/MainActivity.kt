@@ -29,12 +29,15 @@ class MainActivity : AppCompatActivity() {
     private var movementAnalyzer: MovementAnalyzer? = null
     private lateinit var cameraExecutor: ExecutorService
     private lateinit var movementText: TextView
+    private lateinit var detectedPoseText: TextView
+    private lateinit var calibrationStatusText: TextView
     private lateinit var rakaahText: TextView
     private lateinit var completedText: TextView
     private lateinit var poseGuideText: TextView
     private lateinit var cameraStatusText: TextView
     private lateinit var overlayView: OverlayView
     private var lastDetectedPose = PhysicalPose.UNKNOWN
+    private var lastHasLandmarks = false
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var cameraStarting = false
@@ -56,6 +59,8 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         cameraExecutor = Executors.newSingleThreadExecutor()
         movementText = findViewById(R.id.movementName)
+        detectedPoseText = findViewById(R.id.detectedPose)
+        calibrationStatusText = findViewById(R.id.calibrationStatus)
         rakaahText = findViewById(R.id.rakaahCount)
         completedText = findViewById(R.id.completedRakaahs)
         poseGuideText = findViewById(R.id.poseGuide)
@@ -77,7 +82,7 @@ class MainActivity : AppCompatActivity() {
             renderPoseGuide(PhysicalPose.UNKNOWN)
         }
         findViewById<Button>(R.id.resetButton).setOnClickListener {
-            resetDetectionEvidence()
+            resetDetectionEvidence(clearStandingReference = true)
             renderState(tracker.reset())
             renderPoseGuide(PhysicalPose.UNKNOWN)
         }
@@ -94,10 +99,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resetDetectionEvidence() {
-        movementAnalyzer?.resetTracking()
+    private fun resetDetectionEvidence(clearStandingReference: Boolean = false) {
+        movementAnalyzer?.resetTracking(clearStandingReference)
         trackingGeneration++
         lastDetectedPose = PhysicalPose.UNKNOWN
+        lastHasLandmarks = false
+        detectedPoseText.setText(R.string.camera_pose_waiting)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -110,6 +117,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val calibratedClasses = PoseDataStore(this).loadAllSamples().map { it.physicalPose }.toSet().size
+        calibrationStatusText.text = if (calibratedClasses >= 4) {
+            getString(R.string.calibration_ready)
+        } else getString(R.string.calibration_progress_format, calibratedClasses)
         requestCameraIfNeeded()
     }
 
@@ -158,6 +169,8 @@ class MainActivity : AppCompatActivity() {
                         runOnUiThread {
                             if (isCurrentCamera(generation) && trackingId == trackingGeneration) {
                                 lastDetectedPose = pose
+                                lastHasLandmarks = landmarks.isNotEmpty()
+                                detectedPoseText.text = getString(R.string.camera_pose_format, poseLabel(pose))
                                 overlayView.updatePose(
                                     landmarks, PoseLandmarker.POSE_LANDMARKS, true,
                                     imageWidth, imageHeight
@@ -214,7 +227,9 @@ class MainActivity : AppCompatActivity() {
         val color: Int
         when {
             detectedPose == PhysicalPose.UNKNOWN -> {
-                text = getString(R.string.pose_guide_no_person)
+                text = getString(if (lastHasLandmarks) {
+                    R.string.pose_guide_calibrate
+                } else R.string.pose_guide_no_person)
                 color = R.color.pose_guide_unknown
             }
             !state.isInitialized -> {
@@ -263,6 +278,7 @@ class MainActivity : AppCompatActivity() {
         movementAnalyzer?.close()
         movementAnalyzer = null
         lastDetectedPose = PhysicalPose.UNKNOWN
+        lastHasLandmarks = false
     }
 
     override fun onDestroy() {
