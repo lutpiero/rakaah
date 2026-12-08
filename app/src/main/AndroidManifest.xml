@@ -3,6 +3,12 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- Camera permission otherwise implies a required rear camera. Manual counting
+         remains available on devices without one, including front-camera-only devices. -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
     <uses-feature
         android:name="android.hardware.camera.front"
         android:required="false" />
