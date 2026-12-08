@@ -35,6 +35,7 @@ class MovementAnalyzer(
     private val poseDataStore = PoseDataStore(context.applicationContext)
     private val detectorLock = Any()
     private val stabilizer = PoseStabilizer()
+    private val frontPoseClassifier = FrontPoseClassifier()
     private var lastFrameTimestampMs = -1L
     @Volatile private var closed = false
     @Volatile private var personalizedPoseMatcher: PersonalizedPoseMatcher? = null
@@ -46,9 +47,12 @@ class MovementAnalyzer(
             .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL_ASSET_NAME).build())
             .setRunningMode(RunningMode.VIDEO)
             .setNumPoses(1)
-            .setMinPoseDetectionConfidence(0.5f)
-            .setMinPosePresenceConfidence(0.5f)
-            .setMinTrackingConfidence(0.5f)
+            // Frontal bows can be rejected before landmarks reach the classifier.
+            // Admit weaker person proposals, then validate actual joints/calibration
+            // and temporal evidence separately; a proposal alone never advances a count.
+            .setMinPoseDetectionConfidence(0.35f)
+            .setMinPosePresenceConfidence(0.35f)
+            .setMinTrackingConfidence(0.35f)
             .build()
     )
 
@@ -79,10 +83,8 @@ class MovementAnalyzer(
                     val result = detector.detectForVideo(mpImage, timestampMs)
                     val normalized = result.landmarks().firstOrNull().orEmpty()
                     val world = result.worldLandmarks().firstOrNull().orEmpty()
-                    val geometryPose = PoseClassifier.classify(world, normalized)
-                    val detected = if (geometryPose == PhysicalPose.UNKNOWN) {
-                        getPersonalizedPoseMatcher().classify(normalized) ?: PhysicalPose.UNKNOWN
-                    } else geometryPose
+                    val geometryPose = frontPoseClassifier.classify(world, normalized, timestampMs)
+                    val detected = getPersonalizedPoseMatcher().resolve(geometryPose, normalized)
 
                     onLandmarksDetected?.invoke(detected, normalized, world)
                     onFrameResult(detected, normalized, upright.width, upright.height)
@@ -164,8 +166,9 @@ class MovementAnalyzer(
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
     }
 
-    fun resetTracking() = synchronized(detectorLock) {
+    fun resetTracking(clearStandingReference: Boolean = false) = synchronized(detectorLock) {
         stabilizer.reset()
+        if (clearStandingReference) frontPoseClassifier.reset()
     }
 
     fun close() = synchronized(detectorLock) {

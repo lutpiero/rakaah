@@ -73,7 +73,7 @@ class PoseRecordingActivity : AppCompatActivity() {
         recyclerView = findViewById(R.id.poseRecordingRecycler)
         recyclerView.layoutManager = LinearLayoutManager(this)
         adapter = PoseRecordingAdapter(
-            poses = PoseDataStore.PrayerPose.entries,
+            poses = CALIBRATION_POSES,
             dataStore = poseDataStore,
             onRecordClick = ::startRecordingForPose,
             onResetClick = ::resetPose
@@ -158,10 +158,10 @@ class PoseRecordingActivity : AppCompatActivity() {
                             )
                         }
                     },
-                    onLandmarksDetected = { pose, normalizedLandmarks, worldLandmarks ->
+                    onLandmarksDetected = { _, normalizedLandmarks, worldLandmarks ->
                         runOnUiThread {
                             if (generation != cameraGeneration) return@runOnUiThread
-                            maybePersistRecording(pose, normalizedLandmarks, worldLandmarks)
+                            maybePersistRecording(normalizedLandmarks, worldLandmarks)
                         }
                     },
                     onError = {
@@ -233,20 +233,26 @@ class PoseRecordingActivity : AppCompatActivity() {
     }
 
     private fun resetPose(pose: PoseDataStore.PrayerPose) {
-        if (poseDataStore.deletePoseSample(pose)) {
-            movementAnalyzer?.refreshPersonalizedSamples()
+        // Older versions exposed several labels for the same physical posture.
+        // Clear them together so resetting the four-pose UI cannot leave a hidden template active.
+        val deleted = PoseDataStore.PrayerPose.entries
+            .filter { it.physicalPose == pose.physicalPose }
+            .map { poseDataStore.deletePoseSample(it) }
+            .all { it }
+        // A failed batch can still delete some files. Never keep those templates cached.
+        movementAnalyzer?.refreshPersonalizedSamples()
+        adapter.refreshCustomState()
+        if (deleted) {
             if (recordingPose == pose) {
                 stopRecording(clearSelection = true)
             }
             statusText.text = getString(R.string.pose_recording_reset_done_format, getString(pose.labelResId))
-            adapter.refreshCustomState()
         } else {
             statusText.text = getString(R.string.pose_recording_reset_failed_format, getString(pose.labelResId))
         }
     }
 
     private fun maybePersistRecording(
-        detectedPose: PhysicalPose,
         normalizedLandmarks: List<NormalizedLandmark>,
         worldLandmarks: List<Landmark>
     ) {
@@ -257,21 +263,20 @@ class PoseRecordingActivity : AppCompatActivity() {
         recordingFrames.addLast(
             RecordingFrame(
                 timestampMs = now,
-                detectedPose = detectedPose,
                 normalizedLandmarks = normalizedLandmarks,
                 worldLandmarks = worldLandmarks
             )
         )
         trimFrameBuffer(now)
 
-        if ((detectedPose != target.physicalPose && detectedPose != PhysicalPose.UNKNOWN) ||
-            !PersonalizedPoseMatcher.hasUsableLandmarks(target.physicalPose, normalizedLandmarks)
-        ) {
+        // The selected label is the user's calibration input. Requiring the heuristic
+        // to agree here would make it impossible to correct that heuristic's mistakes.
+        if (!PersonalizedPoseMatcher.hasUsableLandmarks(target.physicalPose, normalizedLandmarks)) {
             statusText.setText(
                 if (normalizedLandmarks.isEmpty()) {
                     R.string.pose_recording_move_into_frame
                 } else {
-                    R.string.pose_recording_hold_pose_steady
+                    R.string.pose_recording_missing_upper_body
                 }
             )
             return
@@ -285,12 +290,9 @@ class PoseRecordingActivity : AppCompatActivity() {
         trimFrameBuffer(now)
         val stableWindowStart = now - STABILITY_WINDOW_MS
         val stableWindow = recordingFrames.filter { it.timestampMs >= stableWindowStart }
-        // A user-selected, stable UNKNOWN pose is useful calibration data. Known conflicting
-        // poses remain ineligible, and missing/occluded body parts cannot become a sample.
-        val candidateFrames = stableWindow.filter {
-            it.detectedPose == target.physicalPose || it.detectedPose == PhysicalPose.UNKNOWN
-        }
-        val targetFrames = candidateFrames.filter {
+        // Calibrate the user's explicit label, including when the automatic classifier
+        // is wrong. Only positive, stable upper-body observations are eligible.
+        val targetFrames = stableWindow.filter {
             PersonalizedPoseMatcher.hasUsableLandmarks(target.physicalPose, it.normalizedLandmarks)
         }
         val hasAnyLandmarks = stableWindow.any { it.normalizedLandmarks.isNotEmpty() }
@@ -298,12 +300,9 @@ class PoseRecordingActivity : AppCompatActivity() {
             targetFrames.size.toFloat() / stableWindow.size >= MIN_POSE_MATCH_RATIO
         val hasLowMotion = hasLowMotionStreak(targetFrames)
         val isRecent = targetFrames.lastOrNull()?.let { now - it.timestampMs <= MAX_VALID_FRAME_GAP_MS } == true
-        val missingGroups = missingRequiredGroups(target.physicalPose, candidateFrames)
-        val missingLegGroups = missingGroups.intersect(setOf(LandmarkGroup.KNEES, LandmarkGroup.ANKLES))
         val failureMessageRes = when {
             !hasAnyLandmarks -> R.string.pose_recording_move_into_frame
-            missingLegGroups.isNotEmpty() -> R.string.pose_recording_missing_legs
-            missingGroups.isNotEmpty() -> R.string.pose_recording_missing_upper_body
+            targetFrames.isEmpty() -> R.string.pose_recording_missing_upper_body
             !hasPoseConsistency || !hasLowMotion || !isRecent -> R.string.pose_recording_hold_pose_steady
             else -> null
         }
@@ -350,7 +349,10 @@ class PoseRecordingActivity : AppCompatActivity() {
             val current = frames[index]
             val delta = averageLandmarkDelta(previous.normalizedLandmarks, current.normalizedLandmarks)
             if (current.timestampMs - previous.timestampMs !in 1L..MAX_VALID_FRAME_GAP_MS ||
-                delta > MAX_AVERAGE_LANDMARK_DELTA
+                delta > MAX_AVERAGE_LANDMARK_DELTA ||
+                !PersonalizedPoseMatcher.hasStableCalibrationAnchors(
+                    frames.first().normalizedLandmarks, current.normalizedLandmarks
+                )
             ) return false
         }
         return true
@@ -360,13 +362,11 @@ class PoseRecordingActivity : AppCompatActivity() {
         previous: List<NormalizedLandmark>,
         current: List<NormalizedLandmark>
     ): Float {
-        val count = minOf(previous.size, current.size)
-        if (count == 0) return INVALID_DELTA
         var sum = 0f
         var used = 0
-        for (index in 0 until count) {
-            val prev = previous[index]
-            val now = current[index]
+        for (index in PersonalizedPoseMatcher.CALIBRATION_LANDMARK_INDICES) {
+            val prev = previous.getOrNull(index) ?: continue
+            val now = current.getOrNull(index) ?: continue
             if (!isPresent(prev) || !isPresent(now)) continue
             val dx = now.x() - prev.x()
             val dy = now.y() - prev.y()
@@ -376,31 +376,11 @@ class PoseRecordingActivity : AppCompatActivity() {
         return if (used == 0) INVALID_DELTA else sum / used.toFloat()
     }
 
-    private fun missingRequiredGroups(
-        pose: PhysicalPose,
-        frames: List<RecordingFrame>
-    ): Set<LandmarkGroup> {
-        if (frames.isEmpty()) {
-            return requiredGroupsForPose(pose).toSet()
-        }
-        return requiredGroupsForPose(pose).filterTo(mutableSetOf()) { group ->
-            val coverage = frames.count { frame ->
-                group.indices.any { index -> isPresent(frame.normalizedLandmarks.getOrNull(index)) }
-            }.toFloat() / frames.size
-            val minimumCoverage = when {
-                group == LandmarkGroup.KNEES || group == LandmarkGroup.ANKLES -> MIN_LEG_GROUP_COVERAGE_RATIO
-                else -> MIN_GROUP_COVERAGE_RATIO
-            }
-            coverage < minimumCoverage
-        }
-    }
-
     private fun selectRepresentativeFrame(frames: List<RecordingFrame>): RecordingFrame {
         require(frames.isNotEmpty()) { "No frames available for representative selection" }
-        val maxLandmarkIndex = frames.maxOfOrNull { it.normalizedLandmarks.lastIndex } ?: return frames.last()
-        if (maxLandmarkIndex < 0) return frames.last()
-        val averages = Array<FloatArray?>(maxLandmarkIndex + 1) { null }
-        for (landmarkIndex in 0..maxLandmarkIndex) {
+        val indices = PersonalizedPoseMatcher.CALIBRATION_LANDMARK_INDICES
+        val averages = Array<FloatArray?>(indices.maxOrNull()!! + 1) { null }
+        for (landmarkIndex in indices) {
             var sumX = 0f
             var sumY = 0f
             var count = 0
@@ -420,7 +400,7 @@ class PoseRecordingActivity : AppCompatActivity() {
         return frames.minByOrNull { frame ->
             var total = 0f
             var used = 0
-            for (landmarkIndex in 0..maxLandmarkIndex) {
+            for (landmarkIndex in indices) {
                 val average = averages[landmarkIndex] ?: continue
                 val landmark = frame.normalizedLandmarks.getOrNull(landmarkIndex) ?: continue
                 if (!isPresent(landmark)) continue
@@ -434,15 +414,7 @@ class PoseRecordingActivity : AppCompatActivity() {
     }
 
     private fun isPresent(landmark: NormalizedLandmark?): Boolean {
-        return landmark != null && PoseClassifier.isReliableLandmark(landmark)
-    }
-
-    private fun requiredGroupsForPose(pose: PhysicalPose): List<LandmarkGroup> = when (pose) {
-        PhysicalPose.STANDING, PhysicalPose.SITTING ->
-            listOf(LandmarkGroup.SHOULDERS, LandmarkGroup.HIPS, LandmarkGroup.KNEES, LandmarkGroup.ANKLES)
-        PhysicalPose.BOWING, PhysicalPose.PROSTRATING ->
-            listOf(LandmarkGroup.HEAD, LandmarkGroup.SHOULDERS, LandmarkGroup.HIPS, LandmarkGroup.KNEES)
-        PhysicalPose.UNKNOWN -> emptyList()
+        return landmark != null && PersonalizedPoseMatcher.isUsableLandmark(landmark)
     }
 
     private fun stopRecording(clearSelection: Boolean) {
@@ -467,8 +439,11 @@ class PoseRecordingActivity : AppCompatActivity() {
         private val onRecordClick: (PoseDataStore.PrayerPose) -> Unit,
         private val onResetClick: (PoseDataStore.PrayerPose) -> Unit
     ) : RecyclerView.Adapter<PoseRecordingViewHolder>() {
-        private val customStates = poses.associateWith { dataStore.hasCustomPose(it) }.toMutableMap()
+        private val customStates = poses.associateWith { hasCalibration(it) }.toMutableMap()
         private var interactionsEnabled = true
+
+        private fun hasCalibration(pose: PoseDataStore.PrayerPose): Boolean =
+            dataStore.loadAllSamples().any { it.physicalPose == pose.physicalPose }
 
         override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): PoseRecordingViewHolder {
             val view = android.view.LayoutInflater.from(parent.context)
@@ -492,7 +467,7 @@ class PoseRecordingActivity : AppCompatActivity() {
         fun refreshCustomState() {
             poses.forEachIndexed { index, pose ->
                 val oldState = customStates[pose] == true
-                val newState = dataStore.hasCustomPose(pose)
+                val newState = hasCalibration(pose)
                 if (oldState != newState) {
                     customStates[pose] = newState
                     notifyItemChanged(index)
@@ -541,45 +516,30 @@ class PoseRecordingActivity : AppCompatActivity() {
 
     private data class RecordingFrame(
         val timestampMs: Long,
-        val detectedPose: PhysicalPose,
         val normalizedLandmarks: List<NormalizedLandmark>,
         val worldLandmarks: List<Landmark>
     )
 
-    private enum class LandmarkGroup(val indices: IntArray) {
-        HEAD(intArrayOf(0)),
-        SHOULDERS(intArrayOf(LEFT_SHOULDER, RIGHT_SHOULDER)),
-        HIPS(intArrayOf(LEFT_HIP, RIGHT_HIP)),
-        KNEES(intArrayOf(LEFT_KNEE, RIGHT_KNEE)),
-        ANKLES(intArrayOf(LEFT_ANKLE, RIGHT_ANKLE))
-    }
-
     companion object {
-        private const val RECORDING_DURATION_SECONDS = 5
+        private val CALIBRATION_POSES = listOf(
+            PoseDataStore.PrayerPose.QIYAM_START,
+            PoseDataStore.PrayerPose.RUKU,
+            PoseDataStore.PrayerPose.JALSA,
+            PoseDataStore.PrayerPose.SUJUD_FIRST
+        )
+        private const val RECORDING_DURATION_SECONDS = 8
         private const val ONE_SECOND_MS = 1_000L
         private const val REQUIRED_STABLE_DURATION_MS = RECORDING_DURATION_SECONDS * ONE_SECOND_MS
-        private const val STABILITY_WINDOW_MS = 1_000L
+        private const val STABILITY_WINDOW_MS = 2_000L
         private const val FRAME_BUFFER_WINDOW_MS = 5_000L
         // Normalized coordinate-space delta threshold (~3% per axis) tolerated as "still".
         private const val MAX_AVERAGE_LANDMARK_DELTA = 0.03f
         private const val INVALID_DELTA = Float.MAX_VALUE
-        // Accept majority pose agreement in the recent window to avoid false rejections from jitter.
+        // Require enough usable observations in the recent window; no heuristic-label agreement.
         private const val MIN_POSE_MATCH_RATIO = 0.7f
-        private const val MIN_STABLE_FRAME_COUNT = 4
-        private const val MIN_STABLE_DURATION_MS = 600L
-        private const val MAX_VALID_FRAME_GAP_MS = 500L
-        // Require landmark groups to be visible in at least 60% of stability-window frames.
-        private const val MIN_GROUP_COVERAGE_RATIO = 0.6f
-        // Legs are more often partially occluded/noisy in front floor-camera framing, so use looser coverage.
-        private const val MIN_LEG_GROUP_COVERAGE_RATIO = 0.45f
-        private const val LEFT_SHOULDER = 11
-        private const val RIGHT_SHOULDER = 12
-        private const val LEFT_HIP = 23
-        private const val RIGHT_HIP = 24
-        private const val LEFT_KNEE = 25
-        private const val RIGHT_KNEE = 26
-        private const val LEFT_ANKLE = 27
-        private const val RIGHT_ANKLE = 28
+        private const val MIN_STABLE_FRAME_COUNT = 3
+        private const val MIN_STABLE_DURATION_MS = 800L
+        private const val MAX_VALID_FRAME_GAP_MS = 750L
         private const val STATE_RECORDING_POSE_ID = "state_recording_pose_id"
         private const val TAG = "PoseRecordingActivity"
     }
