@@ -4,17 +4,21 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.CountDownTimer
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import android.view.WindowManager
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
@@ -38,6 +42,7 @@ class PoseRecordingActivity : AppCompatActivity() {
     private lateinit var adapter: PoseRecordingAdapter
     private var movementAnalyzer: MovementAnalyzer? = null
     private var cameraProvider: ProcessCameraProvider? = null
+    private var cameraGeneration = 0
 
     private var recordingPose: PoseDataStore.PrayerPose? = null
     private val recordingFrames = ArrayDeque<RecordingFrame>()
@@ -54,6 +59,7 @@ class PoseRecordingActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_pose_recording)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         poseDataStore = PoseDataStore(this)
         cameraExecutor = Executors.newSingleThreadExecutor()
@@ -117,63 +123,89 @@ class PoseRecordingActivity : AppCompatActivity() {
     }
 
     private fun startCamera() {
+        val generation = ++cameraGeneration
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
-            val provider = providerFuture.get()
-            cameraProvider = provider
-
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(findViewById<PreviewView>(R.id.poseRecordingPreview).surfaceProvider)
+            if (generation != cameraGeneration || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                return@addListener
             }
-            val analyzer = MovementAnalyzer(
-                context = this,
-                // Recording flow reads live frame classifications directly via onLandmarksDetected.
-                onPoseChanged = { /* no-op */ },
-                onFrameResult = { _, landmarks, imageWidth, imageHeight ->
-                    runOnUiThread {
-                        overlayView.updatePose(
-                            landmarks = landmarks,
-                            connections = PoseLandmarker.POSE_LANDMARKS,
-                            isMirrored = true,
-                            imageWidth = imageWidth,
-                            imageHeight = imageHeight
-                        )
-                    }
-                },
-                onLandmarksDetected = { pose, normalizedLandmarks, worldLandmarks ->
-                    runOnUiThread {
-                        maybePersistRecording(pose, normalizedLandmarks, worldLandmarks)
-                    }
-                }
-            )
-            movementAnalyzer = analyzer
-
-            val imageAnalysis = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setTargetRotation(Surface.ROTATION_0)
-                .build()
-                .also { it.setAnalyzer(cameraExecutor, analyzer) }
-
             try {
+                val provider = providerFuture.get()
+                cameraProvider = provider
+                val previewView = findViewById<PreviewView>(R.id.poseRecordingPreview)
+                previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
+                val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+                val preview = Preview.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(rotation)
+                    .build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                val analyzer = MovementAnalyzer(
+                    context = this,
+                    // Recording flow reads live frame classifications directly via onLandmarksDetected.
+                    onPoseChanged = { /* no-op */ },
+                    onFrameResult = { _, landmarks, imageWidth, imageHeight ->
+                        runOnUiThread {
+                            if (generation != cameraGeneration) return@runOnUiThread
+                            overlayView.updatePose(
+                                landmarks = landmarks,
+                                connections = PoseLandmarker.POSE_LANDMARKS,
+                                isMirrored = true,
+                                imageWidth = imageWidth,
+                                imageHeight = imageHeight
+                            )
+                        }
+                    },
+                    onLandmarksDetected = { pose, normalizedLandmarks, worldLandmarks ->
+                        runOnUiThread {
+                            if (generation != cameraGeneration) return@runOnUiThread
+                            maybePersistRecording(pose, normalizedLandmarks, worldLandmarks)
+                        }
+                    },
+                    onError = {
+                        runOnUiThread {
+                            if (generation != cameraGeneration) return@runOnUiThread
+                            statusText.setText(R.string.camera_error)
+                            stopRecording(clearSelection = true)
+                        }
+                    }
+                )
+                movementAnalyzer = analyzer
+
+                val imageAnalysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(rotation)
+                    .build()
+                    .also { it.setAnalyzer(cameraExecutor, analyzer) }
+
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, imageAnalysis)
                 statusText.setText(R.string.pose_recording_camera_ready)
             } catch (exception: Exception) {
                 Log.e(TAG, "Failed to start pose recording camera", exception)
+                stopCamera()
                 statusText.setText(R.string.camera_error)
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
     private fun stopCamera() {
+        cameraGeneration++
+        cameraProvider?.unbindAll()
         movementAnalyzer?.close()
         movementAnalyzer = null
-        cameraProvider?.unbindAll()
     }
 
     private fun startRecordingForPose(pose: PoseDataStore.PrayerPose) {
         if (!hasCameraPermission) {
             statusText.setText(R.string.camera_permission_denied)
+            return
+        }
+        if (movementAnalyzer == null) {
+            statusText.setText(R.string.camera_error)
             return
         }
         stopRecording(clearSelection = true)
@@ -219,7 +251,7 @@ class PoseRecordingActivity : AppCompatActivity() {
         val target = recordingPose ?: return
         if (countdownTimer == null) return
 
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         recordingFrames.addLast(
             RecordingFrame(
                 timestampMs = now,
@@ -230,7 +262,9 @@ class PoseRecordingActivity : AppCompatActivity() {
         )
         trimFrameBuffer(now)
 
-        if (detectedPose != target.physicalPose) {
+        if ((detectedPose != target.physicalPose && detectedPose != PhysicalPose.UNKNOWN) ||
+            !PersonalizedPoseMatcher.hasUsableLandmarks(target.physicalPose, normalizedLandmarks)
+        ) {
             statusText.setText(
                 if (normalizedLandmarks.isEmpty()) {
                     R.string.pose_recording_move_into_frame
@@ -245,24 +279,30 @@ class PoseRecordingActivity : AppCompatActivity() {
 
     private fun finalizeRecording() {
         val target = recordingPose ?: return stopRecording(clearSelection = true)
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         trimFrameBuffer(now)
         val stableWindowStart = now - STABILITY_WINDOW_MS
         val stableWindow = recordingFrames.filter { it.timestampMs >= stableWindowStart }
-        val targetFrames = stableWindow.filter { it.detectedPose == target.physicalPose && it.normalizedLandmarks.isNotEmpty() }
+        // A user-selected, stable UNKNOWN pose is useful calibration data. Known conflicting
+        // poses remain ineligible, and missing/occluded body parts cannot become a sample.
+        val candidateFrames = stableWindow.filter {
+            it.detectedPose == target.physicalPose || it.detectedPose == PhysicalPose.UNKNOWN
+        }
+        val targetFrames = candidateFrames.filter {
+            PersonalizedPoseMatcher.hasUsableLandmarks(target.physicalPose, it.normalizedLandmarks)
+        }
         val hasAnyLandmarks = stableWindow.any { it.normalizedLandmarks.isNotEmpty() }
         val hasPoseConsistency = stableWindow.isNotEmpty() &&
-            stableWindow.count { it.detectedPose == target.physicalPose }.toFloat() / stableWindow.size >= MIN_POSE_MATCH_RATIO
+            targetFrames.size.toFloat() / stableWindow.size >= MIN_POSE_MATCH_RATIO
         val hasLowMotion = hasLowMotionStreak(targetFrames)
-        val shouldRequireLegs = target.physicalPose == PhysicalPose.STANDING
-
-        val missingGroups = missingRequiredGroups(target.physicalPose, targetFrames)
+        val isRecent = targetFrames.lastOrNull()?.let { now - it.timestampMs <= MAX_VALID_FRAME_GAP_MS } == true
+        val missingGroups = missingRequiredGroups(target.physicalPose, candidateFrames)
         val missingLegGroups = missingGroups.intersect(setOf(LandmarkGroup.KNEES, LandmarkGroup.ANKLES))
         val failureMessageRes = when {
             !hasAnyLandmarks -> R.string.pose_recording_move_into_frame
-            shouldRequireLegs && missingLegGroups.isNotEmpty() -> R.string.pose_recording_missing_legs
+            missingLegGroups.isNotEmpty() -> R.string.pose_recording_missing_legs
             missingGroups.isNotEmpty() -> R.string.pose_recording_missing_upper_body
-            !hasPoseConsistency && !hasLowMotion -> R.string.pose_recording_hold_pose_steady
+            !hasPoseConsistency || !hasLowMotion || !isRecent -> R.string.pose_recording_hold_pose_steady
             else -> null
         }
 
@@ -302,19 +342,16 @@ class PoseRecordingActivity : AppCompatActivity() {
 
     private fun hasLowMotionStreak(frames: List<RecordingFrame>): Boolean {
         if (frames.size < MIN_STABLE_FRAME_COUNT) return false
-        var stableTransitions = 0
+        if (frames.last().timestampMs - frames.first().timestampMs < MIN_STABLE_DURATION_MS) return false
         for (index in 1 until frames.size) {
             val previous = frames[index - 1]
             val current = frames[index]
             val delta = averageLandmarkDelta(previous.normalizedLandmarks, current.normalizedLandmarks)
-            if (delta <= MAX_AVERAGE_LANDMARK_DELTA) {
-                stableTransitions += 1
-                if (stableTransitions >= MIN_STABLE_FRAME_COUNT - 1) return true
-            } else {
-                stableTransitions = 0
-            }
+            if (current.timestampMs - previous.timestampMs !in 1L..MAX_VALID_FRAME_GAP_MS ||
+                delta > MAX_AVERAGE_LANDMARK_DELTA
+            ) return false
         }
-        return false
+        return true
     }
 
     private fun averageLandmarkDelta(
@@ -395,19 +432,14 @@ class PoseRecordingActivity : AppCompatActivity() {
     }
 
     private fun isPresent(landmark: NormalizedLandmark?): Boolean {
-        if (landmark == null) return false
-        val presence = landmark.presence().orElse(0f)
-        val visibility = landmark.visibility().orElse(0f)
-        return maxOf(presence, visibility) >= RECORDING_MIN_CONFIDENCE
+        return landmark != null && PoseClassifier.isReliableLandmark(landmark)
     }
 
     private fun requiredGroupsForPose(pose: PhysicalPose): List<LandmarkGroup> = when (pose) {
-        PhysicalPose.STANDING ->
-            listOf(LandmarkGroup.HIPS, LandmarkGroup.KNEES, LandmarkGroup.ANKLES)
-        PhysicalPose.BOWING ->
-            listOf(LandmarkGroup.SHOULDERS, LandmarkGroup.HIPS)
-        PhysicalPose.SITTING, PhysicalPose.PROSTRATING ->
-            listOf(LandmarkGroup.SHOULDERS, LandmarkGroup.HIPS)
+        PhysicalPose.STANDING, PhysicalPose.SITTING ->
+            listOf(LandmarkGroup.SHOULDERS, LandmarkGroup.HIPS, LandmarkGroup.KNEES, LandmarkGroup.ANKLES)
+        PhysicalPose.BOWING, PhysicalPose.PROSTRATING ->
+            listOf(LandmarkGroup.HEAD, LandmarkGroup.SHOULDERS, LandmarkGroup.HIPS, LandmarkGroup.KNEES)
         PhysicalPose.UNKNOWN -> emptyList()
     }
 
@@ -513,6 +545,7 @@ class PoseRecordingActivity : AppCompatActivity() {
     )
 
     private enum class LandmarkGroup(val indices: IntArray) {
+        HEAD(intArrayOf(0)),
         SHOULDERS(intArrayOf(LEFT_SHOULDER, RIGHT_SHOULDER)),
         HIPS(intArrayOf(LEFT_HIP, RIGHT_HIP)),
         KNEES(intArrayOf(LEFT_KNEE, RIGHT_KNEE)),
@@ -531,11 +564,12 @@ class PoseRecordingActivity : AppCompatActivity() {
         // Accept majority pose agreement in the recent window to avoid false rejections from jitter.
         private const val MIN_POSE_MATCH_RATIO = 0.7f
         private const val MIN_STABLE_FRAME_COUNT = 4
+        private const val MIN_STABLE_DURATION_MS = 600L
+        private const val MAX_VALID_FRAME_GAP_MS = 500L
         // Require landmark groups to be visible in at least 60% of stability-window frames.
         private const val MIN_GROUP_COVERAGE_RATIO = 0.6f
         // Legs are more often partially occluded/noisy in front floor-camera framing, so use looser coverage.
         private const val MIN_LEG_GROUP_COVERAGE_RATIO = 0.45f
-        private const val RECORDING_MIN_CONFIDENCE = 0.12f
         private const val LEFT_SHOULDER = 11
         private const val RIGHT_SHOULDER = 12
         private const val LEFT_HIP = 23

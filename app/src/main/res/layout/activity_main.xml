@@ -81,6 +81,14 @@
                 android:textColor="#FFFFFFFF" />
 
             <TextView
+                android:id="@+id/completedRakaahs"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
+                android:textColor="#FFFFFFFF" />
+
+            <TextView
                 android:id="@+id/cameraStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -97,6 +105,19 @@
                 android:text="@string/pose_guide_no_person"
                 android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
                 android:textColor="#FFCFD8DC" />
+
+            <TextView
+                android:id="@+id/phoneSetupTips"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:minHeight="48dp"
+                android:gravity="center_vertical"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="@string/phone_setup_tips"
+                android:textAppearance="@style/TextAppearance.Material3.BodySmall"
+                android:textColor="#CCFFFFFF" />
         </LinearLayout>
 
     </com.google.android.material.card.MaterialCardView>

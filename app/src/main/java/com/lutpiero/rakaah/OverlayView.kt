@@ -65,6 +65,9 @@ class OverlayView @JvmOverloads constructor(
         connections.forEach { connection ->
             val start = landmarks.getOrNull(connection.start()) ?: return@forEach
             val end = landmarks.getOrNull(connection.end()) ?: return@forEach
+            if (!PoseClassifier.isReliableLandmark(start) || !PoseClassifier.isReliableLandmark(end)) {
+                return@forEach
+            }
             canvas.drawLine(
                 mapX(start.x()),
                 mapY(start.y()),
@@ -75,6 +78,7 @@ class OverlayView @JvmOverloads constructor(
         }
 
         landmarks.forEach { landmark ->
+            if (!PoseClassifier.isReliableLandmark(landmark)) return@forEach
             canvas.drawCircle(
                 mapX(landmark.x()),
                 mapY(landmark.y()),
@@ -103,18 +107,10 @@ class OverlayView @JvmOverloads constructor(
             return Triple(1f, 0f, 0f)
         }
 
-        val viewAspect = width.toFloat() / height.toFloat()
-        val imageAspect = imageWidth.toFloat() / imageHeight.toFloat()
-
-        return if (imageAspect > viewAspect) {
-            val scale = height.toFloat() / imageHeight.toFloat()
-            val offsetX = (width - imageWidth * scale) / 2f
-            Triple(scale, offsetX, 0f)
-        } else {
-            val scale = width.toFloat() / imageWidth.toFloat()
-            val offsetY = (height - imageHeight * scale) / 2f
-            Triple(scale, 0f, offsetY)
-        }
+        // Match PreviewView.FIT_CENTER: show the entire camera frame, including the
+        // low part of the image needed for sujud, instead of cropping to fill the screen.
+        val scale = min(width.toFloat() / imageWidth, height.toFloat() / imageHeight)
+        return Triple(scale, (width - imageWidth * scale) / 2f, (height - imageHeight * scale) / 2f)
     }
 
     private fun mapX(normalizedX: Float): Float {
