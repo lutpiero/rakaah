@@ -6,5 +6,6 @@ enum class Movement(val displayName: String) {
     RUKU("Ruku"),
     ITIDAL("I'tidal"),
     SUJUD("Sujud"),
-    JALSA("Jalsa");
+    JALSA("Jalsa"),
+    TASHAHHUD("Sitting / Tashahhud");
 }

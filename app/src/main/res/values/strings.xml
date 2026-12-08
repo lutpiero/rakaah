@@ -7,12 +7,20 @@
     <string name="record">Record</string>
     <string name="close">Close</string>
     <string name="record_personalized_poses">Record personalized poses</string>
-    <string name="rakaah_count_format">Rakaah: %1$d</string>
+    <string name="rakaah_count_format">Current rakaah: %1$d</string>
+    <string name="completed_rakaahs_format">Completed: %1$d</string>
+    <string name="movement_sujud_format">Sujud %1$d</string>
+    <string name="phone_setup_tips">Phone setup tips</string>
+    <string name="phone_placement_guide">Prop the phone securely in front of you, with the screen facing you. Check that your head, hips and knees stay in view while standing, bowing and in sujud. Keep space between the phone and your prostration area.\n\nUse even lighting and keep the phone still. Start by standing briefly in view. If detection is unclear, the count stays unchanged; use Next (Manual) to correct a missed movement. Record personalized poses from the same phone position if needed.\n\nCompleted counts the sequences whose second sujud was detected. The app does not determine when the prayer has ended.</string>
     <string name="camera_active">📷 Camera active — auto-detecting pose</string>
     <string name="camera_starting">📷 Starting camera…</string>
     <string name="camera_permission_denied">⚠ Camera permission denied — use manual button</string>
     <string name="camera_error">⚠ Camera unavailable — use manual button</string>
-    <string name="pose_guide_no_person">Guide: Move into camera frame</string>
+    <string name="pose_guide_no_person">Tracking unclear — count held. Keep your body in the camera view.</string>
+    <string name="pose_guide_start_standing">Stand in view and hold briefly to begin tracking.</string>
+    <string name="pose_guide_current_format">Tracking: %1$s</string>
+    <string name="pose_guide_hold_format">Detected: %1$s — confirming…</string>
+    <string name="pose_guide_or">\u0020or\u0020</string>
     <string name="pose_guide_correct_format">Detected: %1$s ✓ (correct)</string>
     <string name="pose_guide_wrong_format">Detected: %1$s (expected %2$s)</string>
     <string name="pose_label_standing">Standing</string>
@@ -30,7 +38,7 @@
     <string name="pose_recording_hold_still_format">%1$s detected. Hold still for %2$s seconds.</string>
     <string name="pose_recording_move_into_frame">Move into frame.</string>
     <string name="pose_recording_missing_legs">Can’t see legs (knees/ankles). Step back.</string>
-    <string name="pose_recording_missing_upper_body">Need shoulders and hips visible. Move into frame.</string>
+    <string name="pose_recording_missing_upper_body">Keep your head, shoulders, hips and at least one knee visible. Adjust the phone or move into frame.</string>
     <string name="pose_recording_hold_pose_steady">Hold the pose steady.</string>
     <string name="pose_recording_saved_format">%1$s recorded successfully.</string>
     <string name="pose_recording_save_failed_format">Failed to save %1$s. Try again.</string>
@@ -48,6 +56,6 @@
     <string name="prayer_pose_sujud_first">Prostrating (Sujud 1)</string>
     <string name="prayer_pose_jalsa">Sitting (Jalsa)</string>
     <string name="prayer_pose_sujud_second">Prostrating (Sujud 2)</string>
-    <string name="prayer_pose_tashahhud">Tashahhud (even rakaahs)</string>
+    <string name="prayer_pose_tashahhud">Tashahhud / final sitting</string>
     <string name="prayer_pose_salam">Salam motion</string>
 </resources>

@@ -6,217 +6,240 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
 import android.view.Surface
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
-
     private val tracker = RakaahTracker()
     private var movementAnalyzer: MovementAnalyzer? = null
     private lateinit var cameraExecutor: ExecutorService
     private lateinit var movementText: TextView
     private lateinit var rakaahText: TextView
+    private lateinit var completedText: TextView
     private lateinit var poseGuideText: TextView
     private lateinit var cameraStatusText: TextView
     private lateinit var overlayView: OverlayView
-    private var lastDetectedPose: PhysicalPose = PhysicalPose.UNKNOWN
+    private var lastDetectedPose = PhysicalPose.UNKNOWN
     private var cameraProvider: ProcessCameraProvider? = null
+    private var imageAnalysis: ImageAnalysis? = null
+    private var cameraStarting = false
+    private var cameraGeneration = 0
+    @Volatile private var trackingGeneration = 0
 
-    // Permission launcher
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startCamera() else showCameraStatus(R.string.camera_permission_denied)
+        if (granted) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) startCamera()
+        } else showCameraStatus(R.string.camera_permission_denied)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-
+        // The camera must keep running through long periods of standing and sitting.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         cameraExecutor = Executors.newSingleThreadExecutor()
-
         movementText = findViewById(R.id.movementName)
         rakaahText = findViewById(R.id.rakaahCount)
+        completedText = findViewById(R.id.completedRakaahs)
         poseGuideText = findViewById(R.id.poseGuide)
         cameraStatusText = findViewById(R.id.cameraStatus)
         overlayView = findViewById(R.id.poseOverlay)
-        val nextButton = findViewById<Button>(R.id.nextMovementButton)
-        val resetButton = findViewById<Button>(R.id.resetButton)
-        val recordPosesButton = findViewById<Button>(R.id.recordPosesButton)
 
-        renderState(movementText, rakaahText, tracker.currentState())
-
-        nextButton.setOnClickListener {
-            renderState(movementText, rakaahText, tracker.nextState())
-            renderPoseGuide(lastDetectedPose)
+        savedInstanceState?.getString(STATE_PHASE)?.let { phase ->
+            tracker.restore(RakaahTracker.Snapshot(
+                phase = phase,
+                completedRakaahs = savedInstanceState.getInt(STATE_COMPLETED),
+                initialized = savedInstanceState.getBoolean(STATE_INITIALIZED)
+            ))
         }
+        renderState(tracker.currentState())
 
-        resetButton.setOnClickListener {
-            renderState(movementText, rakaahText, tracker.reset())
-            renderPoseGuide(lastDetectedPose)
+        findViewById<Button>(R.id.nextMovementButton).setOnClickListener {
+            resetDetectionEvidence()
+            renderState(tracker.nextState())
+            renderPoseGuide(PhysicalPose.UNKNOWN)
         }
-        recordPosesButton.setOnClickListener {
+        findViewById<Button>(R.id.resetButton).setOnClickListener {
+            resetDetectionEvidence()
+            renderState(tracker.reset())
+            renderPoseGuide(PhysicalPose.UNKNOWN)
+        }
+        findViewById<Button>(R.id.recordPosesButton).setOnClickListener {
             stopCamera()
             startActivity(Intent(this, PoseRecordingActivity::class.java))
         }
+        findViewById<TextView>(R.id.phoneSetupTips).setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.phone_setup_tips)
+                .setMessage(R.string.phone_placement_guide)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+    }
 
+    private fun resetDetectionEvidence() {
+        movementAnalyzer?.resetTracking()
+        trackingGeneration++
+        lastDetectedPose = PhysicalPose.UNKNOWN
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        val snapshot = tracker.snapshot()
+        outState.putString(STATE_PHASE, snapshot.phase)
+        outState.putInt(STATE_COMPLETED, snapshot.completedRakaahs)
+        outState.putBoolean(STATE_INITIALIZED, snapshot.initialized)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
         super.onResume()
-        val analyzer = movementAnalyzer
-        if (analyzer == null) {
-            requestCameraIfNeeded()
-        } else {
-            analyzer.refreshPersonalizedSamples()
-        }
+        requestCameraIfNeeded()
     }
 
     override fun onPause() {
-        super.onPause()
         stopCamera()
+        super.onPause()
     }
 
     private fun requestCameraIfNeeded() {
-        when {
-            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
-                    PackageManager.PERMISSION_GRANTED -> startCamera()
-            else -> cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) startCamera() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
     private fun startCamera() {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
-        cameraProviderFuture.addListener({
-            val cameraProvider = cameraProviderFuture.get()
-            this.cameraProvider = cameraProvider
-
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(
-                    findViewById<PreviewView>(R.id.cameraPreview).surfaceProvider
-                )
-            }
-
-            val analyzer = try {
-                MovementAnalyzer(
+        if (cameraStarting || movementAnalyzer != null) return
+        cameraStarting = true
+        val generation = ++cameraGeneration
+        showCameraStatus(R.string.camera_starting)
+        val providerFuture = ProcessCameraProvider.getInstance(this)
+        providerFuture.addListener({
+            if (!isCurrentCamera(generation)) return@addListener
+            try {
+                val provider = providerFuture.get()
+                cameraProvider = provider
+                val previewView = findViewById<PreviewView>(R.id.cameraPreview)
+                previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
+                val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+                val preview = Preview.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(rotation)
+                    .build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                val analyzer = MovementAnalyzer(
                     context = this,
-                    onPoseChanged = { physicalPose ->
-                        runOnUiThread { onCameraPoseDetected(physicalPose) }
-                    },
-                    onFrameResult = { physicalPose, landmarks, imageWidth, imageHeight ->
+                    onPoseChanged = { pose ->
+                        val trackingId = trackingGeneration
                         runOnUiThread {
-                            lastDetectedPose = physicalPose
-                            overlayView.updatePose(
-                                landmarks = landmarks,
-                                connections = PoseLandmarker.POSE_LANDMARKS,
-                                isMirrored = true,
-                                imageWidth = imageWidth,
-                                imageHeight = imageHeight
-                            )
-                            renderPoseGuide(physicalPose)
+                            if (isCurrentCamera(generation) && trackingId == trackingGeneration) {
+                                renderState(tracker.observePose(pose))
+                                renderPoseGuide(lastDetectedPose)
+                            }
+                        }
+                    },
+                    onFrameResult = { pose, landmarks, imageWidth, imageHeight ->
+                        val trackingId = trackingGeneration
+                        runOnUiThread {
+                            if (isCurrentCamera(generation) && trackingId == trackingGeneration) {
+                                lastDetectedPose = pose
+                                overlayView.updatePose(
+                                    landmarks, PoseLandmarker.POSE_LANDMARKS, true,
+                                    imageWidth, imageHeight
+                                )
+                                if (imageWidth > 0) showCameraStatus(R.string.camera_active)
+                                renderPoseGuide(pose)
+                            }
+                        }
+                    },
+                    onError = {
+                        runOnUiThread {
+                            if (isCurrentCamera(generation)) showCameraStatus(R.string.camera_error)
                         }
                     }
                 )
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to create movement analyzer", e)
-                showCameraStatus(R.string.camera_error)
-                null
-            }
-            renderPoseGuide(PhysicalPose.UNKNOWN)
-            movementAnalyzer = analyzer
-
-            val imageAnalysis = analyzer?.let {
-                ImageAnalysis.Builder()
+                movementAnalyzer = analyzer
+                val analysis = ImageAnalysis.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(rotation)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setTargetRotation(Surface.ROTATION_0)
-                    .build()
-                    .also { analysis -> analysis.setAnalyzer(cameraExecutor, it) }
-            }
-
-            try {
-                cameraProvider.unbindAll()
-                if (imageAnalysis != null) {
-                    cameraProvider.bindToLifecycle(
-                        this,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        preview,
-                        imageAnalysis
-                    )
-                    showCameraStatus(R.string.camera_active)
-                } else {
-                    cameraProvider.bindToLifecycle(
-                        this,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        preview
-                    )
-                }
-            } catch (e: Exception) {
+                    .build().also { it.setAnalyzer(cameraExecutor, analyzer) }
+                imageAnalysis = analysis
+                provider.unbindAll()
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis)
+                showCameraStatus(R.string.camera_active)
+                renderPoseGuide(PhysicalPose.UNKNOWN)
+            } catch (exception: Exception) {
+                Log.e(TAG, "Failed to start camera", exception)
+                stopCamera()
                 showCameraStatus(R.string.camera_error)
+            } finally {
+                cameraStarting = false
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
-    /**
-     * Called on the main thread each time a stable pose change is detected by the camera.
-     * Advances the tracker only when the detected pose matches the expected next movement.
-     */
-    private fun onCameraPoseDetected(physicalPose: PhysicalPose) {
-        val expectedPhysical = movementToPhysicalPose(tracker.peekNextMovement())
-        if (physicalPose == expectedPhysical) {
-            renderState(movementText, rakaahText, tracker.nextState())
-            renderPoseGuide(lastDetectedPose)
-        }
-    }
+    private fun isCurrentCamera(generation: Int): Boolean =
+        generation == cameraGeneration && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
-    private fun renderState(
-        movementText: TextView,
-        rakaahText: TextView,
-        state: PrayerState
-    ) {
-        movementText.text = state.movementName
+    private fun renderState(state: PrayerState) {
+        movementText.text = if (state.sujudNumber > 0) {
+            getString(R.string.movement_sujud_format, state.sujudNumber)
+        } else state.movementName
         rakaahText.text = getString(R.string.rakaah_count_format, state.rakaahCount)
+        completedText.text = getString(R.string.completed_rakaahs_format, state.completedRakaahs)
     }
 
     private fun renderPoseGuide(detectedPose: PhysicalPose) {
-        val expectedPhysical = movementToPhysicalPose(tracker.peekNextMovement())
+        val state = tracker.currentState()
+        val expected = tracker.expectedPhysicalPoses()
+        val current = movementToPhysicalPose(state.movement)
+        val text: String
+        val color: Int
         when {
             detectedPose == PhysicalPose.UNKNOWN -> {
-                poseGuideText.text = getString(R.string.pose_guide_no_person)
-                poseGuideText.setTextColor(
-                    ContextCompat.getColor(this, R.color.pose_guide_unknown)
-                )
+                text = getString(R.string.pose_guide_no_person)
+                color = R.color.pose_guide_unknown
             }
-            detectedPose == expectedPhysical -> {
-                poseGuideText.text = getString(
-                    R.string.pose_guide_correct_format,
-                    poseLabel(detectedPose)
-                )
-                poseGuideText.setTextColor(
-                    ContextCompat.getColor(this, R.color.pose_guide_correct)
-                )
+            !state.isInitialized -> {
+                text = getString(R.string.pose_guide_start_standing)
+                color = R.color.pose_guide_unknown
+            }
+            detectedPose == current -> {
+                text = getString(R.string.pose_guide_current_format, poseLabel(detectedPose))
+                color = R.color.pose_guide_correct
+            }
+            detectedPose in expected -> {
+                text = getString(R.string.pose_guide_hold_format, poseLabel(detectedPose))
+                color = R.color.pose_guide_correct
             }
             else -> {
-                poseGuideText.text = getString(
+                text = getString(
                     R.string.pose_guide_wrong_format,
                     poseLabel(detectedPose),
-                    poseLabel(expectedPhysical)
+                    expected.joinToString(getString(R.string.pose_guide_or)) { poseLabel(it) }
                 )
-                poseGuideText.setTextColor(
-                    ContextCompat.getColor(this, R.color.pose_guide_wrong)
-                )
+                color = R.color.pose_guide_unknown
             }
         }
+        poseGuideText.text = text
+        poseGuideText.setTextColor(ContextCompat.getColor(this, color))
     }
 
     private fun poseLabel(pose: PhysicalPose): String = when (pose) {
@@ -231,19 +254,27 @@ class MainActivity : AppCompatActivity() {
         cameraStatusText.setText(stringRes)
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        stopCamera()
-        cameraExecutor.shutdown()
-    }
-
     private fun stopCamera() {
+        cameraGeneration++
+        cameraStarting = false
+        imageAnalysis?.clearAnalyzer()
+        imageAnalysis = null
+        cameraProvider?.unbindAll()
         movementAnalyzer?.close()
         movementAnalyzer = null
-        cameraProvider?.unbindAll()
+        lastDetectedPose = PhysicalPose.UNKNOWN
+    }
+
+    override fun onDestroy() {
+        stopCamera()
+        cameraExecutor.shutdown()
+        super.onDestroy()
     }
 
     companion object {
         private const val TAG = "MainActivity"
+        private const val STATE_PHASE = "prayer_phase"
+        private const val STATE_COMPLETED = "completed_rakaahs"
+        private const val STATE_INITIALIZED = "prayer_initialized"
     }
 }
